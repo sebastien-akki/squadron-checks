@@ -14,7 +14,10 @@ Quality checks on the files each Squadron agent changed, at the end of its turn,
   - **composer validate** when `composer.json` or `composer.lock` changed;
   - **ESLint** with the project's ESLint and config.
 - The agent's row gets a chip: the number of problems in red, or "Checks OK" in green. Its tooltip lists each check.
-- **Checks** in the agent's toolbar opens the panel: each check, its problems as `file:line`, what a check that could not run said, **Run again**, and **Ask the agent to fix**, which puts the list of problems in your message.
+- **Checks** in the agent's toolbar opens the panel:
+  - the verdict, **Run again** and **Ask the agent to fix**, which puts the list of problems in your message;
+  - **Problems**: a tag per check that filters its problems, a search on the file or the message, each problem with its `file:line` as a button that opens the file at that line in Squadron's editor, and what a check that could not run said. With a filter on, the button asks to fix only the problems shown;
+  - **Checks**: the state of each check, the Docker image it ran in, where the PHP version comes from, and the switch for the checks at the end of each turn.
 - Agents can call `checks_run` themselves before saying they are done. Claude Code asks you first.
 - Settings: checks at the end of each turn (on by default), the PHP image, the Node image.
 
@@ -38,4 +41,4 @@ cargo test
 cargo build --release --target wasm32-wasip2
 ```
 
-Then in Squadron: Settings › Extensions › Add an extension › A folder on this computer.
+Then in Squadron: Settings › Extensions › Add an extension › A folder on this computer. It needs Squadron 0.70.0 or later.

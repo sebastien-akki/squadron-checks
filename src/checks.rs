@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-// Enough for a big change, small enough for one command line and one report.
 pub const MAX_FILES: usize = 300;
 const MAX_PROBLEMS: usize = 200;
 
@@ -27,6 +26,8 @@ pub struct Outcome {
     pub status: Status,
     pub problems: Vec<Problem>,
     pub note: String,
+    #[serde(default)]
+    pub image: String,
 }
 
 pub struct Check {
@@ -102,7 +103,6 @@ pub fn applies(check: &Check, file: &str) -> bool {
     check.exts.iter().any(|e| if e.contains('.') { name == *e } else { name.rsplit_once('.').is_some_and(|(_, x)| x == *e) })
 }
 
-// Changed against the base, plus untracked files, without vendored or built folders.
 pub fn changed(diff: &str, untracked: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for f in diff.lines().chain(untracked.lines()).map(str::trim) {
@@ -123,18 +123,17 @@ fn major_minor(text: &str) -> Option<String> {
     (major.len() == 1).then(|| format!("{major}.{minor}"))
 }
 
-// The PHP the project runs on: Lando's config, then Composer's platform, then its requirement.
-pub fn php_version(lando: &str, composer: &str) -> Option<String> {
+pub fn php_version(lando: &str, composer: &str) -> Option<(String, &'static str)> {
     for line in lando.lines() {
         let l = line.trim();
         if let Some(v) = l.strip_prefix("php:").map(str::trim) {
             if let Some(found) = major_minor(v.trim_matches(['\'', '"'])) {
-                return Some(found);
+                return Some((found, "lando"));
             }
         }
     }
     let c: Value = serde_json::from_str(composer).unwrap_or_default();
-    c["config"]["platform"]["php"].as_str().and_then(major_minor).or_else(|| c["require"]["php"].as_str().and_then(major_minor))
+    c["config"]["platform"]["php"].as_str().and_then(major_minor).or_else(|| c["require"]["php"].as_str().and_then(major_minor)).map(|v| (v, "composer"))
 }
 
 fn rel(file: &str) -> String {
@@ -187,7 +186,6 @@ pub fn parse_cs(out: &str) -> Option<Vec<Problem>> {
     )
 }
 
-// yaml-lint and lint:twig share this JSON shape.
 pub fn parse_lint_json(out: &str) -> Option<Vec<Problem>> {
     let v = json_start(out)?;
     Some(
@@ -235,7 +233,6 @@ pub fn parse_eslint(out: &str) -> Option<Vec<Problem>> {
     Some(problems)
 }
 
-// None when the output is not what the tool gives once it ran: it failed to start.
 pub fn parse(id: &str, code: i32, out: &str) -> Option<Vec<Problem>> {
     let mut problems = match id {
         "lint" => Some(parse_lint(out)),
@@ -254,10 +251,17 @@ pub fn count(outcomes: &[Outcome]) -> usize {
     outcomes.iter().map(|o| o.problems.len()).sum()
 }
 
+pub fn pick(outcomes: &[Outcome], only: &[String]) -> Vec<Outcome> {
+    outcomes
+        .iter()
+        .map(|o| Outcome { problems: o.problems.iter().enumerate().filter(|(i, _)| only.contains(&format!("{}:{i}", o.id))).map(|(_, p)| p.clone()).collect(), ..o.clone() })
+        .collect()
+}
+
 pub fn report(outcomes: &[Outcome]) -> String {
     outcomes
         .iter()
-        .filter(|o| o.status == Status::Problems)
+        .filter(|o| !o.problems.is_empty())
         .map(|o| {
             let lines: Vec<String> = o
                 .problems
@@ -274,7 +278,6 @@ pub fn report(outcomes: &[Outcome]) -> String {
         .join("\n\n")
 }
 
-// What a failed tool said first, without Docker's download lines.
 pub fn first_lines(text: &str) -> String {
     let noise = ["Unable to find image", "Pulling", "Pull complete", "Waiting", "Digest:", "Status:", "Downloading", "Verifying", "Extracting", "Already exists", "Note: Using configuration"];
     let lines: Vec<&str> = text
@@ -286,7 +289,6 @@ pub fn first_lines(text: &str) -> String {
     lines.join("\n").chars().take(700).collect()
 }
 
-// Lando's PHP image of the project's version has the usual extensions, which Symfony's console needs.
 pub fn lando_tag(tags: &str, version: &str) -> Option<String> {
     tags.lines().map(str::trim).find(|t| t.starts_with(&format!("{version}-"))).map(|t| format!("devwithlando/php:{t}"))
 }
@@ -324,10 +326,11 @@ mod tests {
 
     #[test]
     fn php_version_from_lando_then_composer() {
-        assert_eq!(php_version("name: km\nconfig:\n    php: 8.4\n    webroot: public", "").as_deref(), Some("8.4"));
-        assert_eq!(php_version("  php: '8.2'", "").as_deref(), Some("8.2"));
-        assert_eq!(php_version("", r#"{"require":{"php":"^8.1 || ^8.2"}}"#).as_deref(), Some("8.1"));
-        assert_eq!(php_version("services:\n  php:\n    type: php", r#"{"config":{"platform":{"php":"8.3.4"}},"require":{"php":">=7.4"}}"#).as_deref(), Some("8.3"));
+        let v = |lando, composer| php_version(lando, composer).map(|(v, from)| format!("{v} {from}"));
+        assert_eq!(v("name: km\nconfig:\n    php: 8.4\n    webroot: public", "").as_deref(), Some("8.4 lando"));
+        assert_eq!(v("  php: '8.2'", "").as_deref(), Some("8.2 lando"));
+        assert_eq!(v("", r#"{"require":{"php":"^8.1 || ^8.2"}}"#).as_deref(), Some("8.1 composer"));
+        assert_eq!(v("services:\n  php:\n    type: php", r#"{"config":{"platform":{"php":"8.3.4"}},"require":{"php":">=7.4"}}"#).as_deref(), Some("8.3 composer"));
         assert_eq!(php_version("", "{}"), None);
     }
 
@@ -394,10 +397,19 @@ mod tests {
 
     #[test]
     fn report_lists_problems_by_tool() {
-        let o = Outcome { id: "lint".into(), label: "php -l".into(), status: Status::Problems, problems: vec![Problem { file: "a.php".into(), line: Some(2), message: "boom".into() }], note: String::new() };
-        let ok = Outcome { id: "cs".into(), label: "PHP-CS-Fixer".into(), status: Status::Ok, problems: vec![], note: String::new() };
+        let o = Outcome { id: "lint".into(), label: "php -l".into(), status: Status::Problems, problems: vec![Problem { file: "a.php".into(), line: Some(2), message: "boom".into() }], note: String::new(), image: String::new() };
+        let ok = Outcome { id: "cs".into(), label: "PHP-CS-Fixer".into(), status: Status::Ok, problems: vec![], note: String::new(), image: String::new() };
         assert_eq!(report(&[o.clone(), ok]), "php -l\n- a.php:2 — boom");
         assert_eq!(count(&[o]), 1);
         assert_ne!(hash("a"), hash("b"));
+    }
+
+    #[test]
+    fn pick_keeps_only_the_problems_shown() {
+        let p = |line| Problem { file: "a.php".into(), line: Some(line), message: "boom".into() };
+        let o = |id: &str, problems| Outcome { id: id.into(), label: id.into(), status: Status::Problems, problems, note: String::new(), image: String::new() };
+        let picked = pick(&[o("phpstan", vec![p(1), p(2)]), o("twig", vec![p(3)])], &["phpstan:1".into()]);
+        assert_eq!(count(&picked), 1);
+        assert_eq!(report(&picked), "phpstan\n- a.php:2 — boom");
     }
 }

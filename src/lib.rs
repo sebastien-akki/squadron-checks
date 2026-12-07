@@ -8,14 +8,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 struct Checks;
 
-fn en() -> bool {
-    host::state_get("lang").as_deref() == Some("en")
+fn fr() -> bool {
+    host::state_get("lang").as_deref() == Some("fr")
 }
 
 macro_rules! t {
-    ($fr:literal, $en:literal $(, $a:expr)*) => {
-        if en() { format!($en $(, $a)*) } else { format!($fr $(, $a)*) }
+    ($en:literal, $fr:literal $(, $a:expr)*) => {
+        if fr() { format!($fr $(, $a)*) } else { format!($en $(, $a)*) }
     };
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct Php {
+    image: String,
+    version: String,
+    from: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -24,6 +31,8 @@ struct Run {
     sig: String,
     files: usize,
     outcomes: Vec<Outcome>,
+    #[serde(default)]
+    php: Option<Php>,
 }
 
 struct Work {
@@ -49,7 +58,6 @@ fn git(dir: &str, args: &[&str]) -> Result<String, String> {
     Ok(out.stdout)
 }
 
-// The files this branch changed: against where it left the main branch, plus what is not committed.
 fn work(dir: &str) -> Result<Work, String> {
     let root = git(dir, &["rev-parse", "--show-toplevel"])?.trim().to_string();
     let base = ["origin/HEAD", "origin/main", "origin/master"]
@@ -65,17 +73,17 @@ fn work(dir: &str) -> Result<Work, String> {
     Ok(Work { root, files, sig })
 }
 
-// The set image, else Lando's of the project's version when Docker has it, else the official one.
-fn php_image(root: &str) -> String {
+fn php(root: &str) -> Php {
     let set = option("php-image").as_str().unwrap_or_default().trim().to_string();
     if !set.is_empty() {
-        return set;
+        return Php { image: set, version: String::new(), from: "setting".into() };
     }
     let lando = git(root, &["show", "HEAD:.lando.yml"]).unwrap_or_default();
     let composer = git(root, &["show", "HEAD:composer.json"]).unwrap_or_default();
-    let version = checks::php_version(&lando, &composer).unwrap_or_else(|| "8.3".into());
+    let (version, from) = checks::php_version(&lando, &composer).unwrap_or_else(|| ("8.3".into(), "default"));
     let tags = host::exec("docker", &["images".into(), "devwithlando/php".into(), "--format".into(), "{{.Tag}}".into()], None).map(|o| o.stdout).unwrap_or_default();
-    checks::lando_tag(&tags, &version).unwrap_or_else(|| format!("php:{version}-cli"))
+    let image = checks::lando_tag(&tags, &version).unwrap_or_else(|| format!("php:{version}-cli"));
+    Php { image, version, from: from.into() }
 }
 
 fn user() -> String {
@@ -89,7 +97,7 @@ fn run_check(root: &str, user: &str, image: &str, check: &checks::Check, files: 
         .map(|s| s.to_string())
         .collect();
     args.extend(files.iter().cloned());
-    let outcome = |status, problems, note: String| Outcome { id: check.id.into(), label: check.label.into(), status, problems, note };
+    let outcome = |status, problems, note: String| Outcome { id: check.id.into(), label: check.label.into(), status, problems, note, image: image.into() };
     match host::exec("docker", &args, None) {
         Err(e) => outcome(Status::Failed, vec![], e),
         Ok(out) if out.code == 99 => outcome(Status::Skipped, vec![], String::new()),
@@ -102,12 +110,12 @@ fn run_check(root: &str, user: &str, image: &str, check: &checks::Check, files: 
 }
 
 fn check_all(w: &Work) -> Run {
-    let mut run = Run { at: now(), sig: w.sig.clone(), files: w.files.len(), outcomes: Vec::new() };
+    let mut run = Run { at: now(), sig: w.sig.clone(), files: w.files.len(), outcomes: Vec::new(), php: None };
     if w.files.is_empty() {
         return run;
     }
     let user = user();
-    let php = php_image(&w.root);
+    let php = php(&w.root);
     let node = option("node-image").as_str().filter(|s| !s.trim().is_empty()).unwrap_or("node:22").to_string();
     for check in CHECKS {
         let files: Vec<String> = w.files.iter().filter(|f| checks::applies(check, f)).cloned().collect();
@@ -115,12 +123,13 @@ fn check_all(w: &Work) -> Run {
             continue;
         }
         let image = match check.image {
-            Image::Php => php.as_str(),
+            Image::Php => php.image.as_str(),
             Image::Composer => "composer:2",
             Image::Node => node.as_str(),
         };
         run.outcomes.push(run_check(&w.root, &user, image, check, &files));
     }
+    run.php = Some(php);
     run
 }
 
@@ -132,7 +141,6 @@ fn last(agent: &str) -> Option<Run> {
     host::state_get(&key(agent)).and_then(|s| serde_json::from_str(&s).ok())
 }
 
-// Keeps the newest results within the 1 MB of state.
 fn save(agent: &str, run: &Run) {
     let mut seen: Vec<String> = host::state_get("agents").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     seen.retain(|a| a != agent);
@@ -149,9 +157,9 @@ fn summary(run: &Run) -> String {
         .iter()
         .filter(|o| o.status != Status::Skipped)
         .map(|o| match o.status {
-            Status::Problems => t!("{}\u{a0}: {}", "{}: {}", o.label, o.problems.len()),
-            Status::Failed => t!("{}\u{a0}: n’a pas pu tourner", "{}: could not run", o.label),
-            _ => t!("{}\u{a0}: ok", "{}: ok", o.label),
+            Status::Problems => t!("{}: {}", "{}\u{a0}: {}", o.label, o.problems.len()),
+            Status::Failed => t!("{}: could not run", "{}\u{a0}: n’a pas pu tourner", o.label),
+            _ => t!("{}: ok", "{}\u{a0}: ok", o.label),
         })
         .collect::<Vec<_>>()
         .join(" · ")
@@ -163,11 +171,11 @@ fn chips(agent: &str, run: &Run) {
     let failed = run.outcomes.iter().any(|o| o.status == Status::Failed);
     let title = summary(run);
     let chip = if n > 0 {
-        json!([{ "key": if n > 1 { t!("{} problèmes", "{} problems", n) } else { t!("1 problème", "1 problem") }, "title": title, "tone": "err" }])
+        json!([{ "key": if n > 1 { t!("{} problems", "{} problèmes", n) } else { t!("1 problem", "1 problème") }, "title": title, "tone": "err" }])
     } else if ran {
-        json!([{ "key": t!("Contrôles OK", "Checks OK"), "title": title, "tone": "ok" }])
+        json!([{ "key": t!("Checks OK", "Contrôles OK"), "title": title, "tone": "ok" }])
     } else if failed {
-        json!([{ "key": t!("Contrôles en échec", "Checks failed"), "title": title, "tone": "info" }])
+        json!([{ "key": t!("Checks failed", "Contrôles en échec"), "title": title, "tone": "info" }])
     } else {
         json!([])
     };
@@ -180,7 +188,7 @@ fn post(message: Value) {
 
 fn check_agent(agent: &Agent, force: bool) -> Result<Option<Run>, String> {
     if agent.dir.is_empty() {
-        return Err(t!("Cet agent n’a pas de dossier.", "This agent has no folder."));
+        return Err(t!("This agent has no folder.", "Cet agent n’a pas de dossier."));
     }
     let w = work(&agent.dir)?;
     if !force && last(&agent.id).is_some_and(|r| r.sig == w.sig) {
@@ -194,32 +202,41 @@ fn check_agent(agent: &Agent, force: bool) -> Result<Option<Run>, String> {
     Ok(Some(run))
 }
 
-fn fix_prompt(run: &Run) -> String {
-    let n = checks::count(&run.outcomes);
+fn fix_prompt(outcomes: &[Outcome]) -> String {
     format!(
-        "{}\n\n{}\n\n{}",
-        t!("Les contrôles ont trouvé {} problème(s) dans les fichiers modifiés\u{a0}:", "The checks found {} problem(s) in the changed files:", n),
-        checks::report(&run.outcomes),
-        t!("Corrige-les, puis relance les contrôles avec l’outil checks_run.", "Fix them, then run the checks again with the checks_run tool.")
+        "The checks found {} problem(s) in the changed files:\n\n{}\n\nFix them, then run the checks again with the checks_run tool.",
+        checks::count(outcomes),
+        checks::report(outcomes)
     )
 }
 
 fn answer(kind: &str, agent: &Agent, message: &Value) -> Result<Value, String> {
     Ok(match kind {
-        "ready" => {
-            if let Some(lang) = message["lang"].as_str() {
-                host::state_set("lang", Some(if lang.starts_with("fr") { "fr" } else { "en" }));
-            }
-            json!({ "type": "init", "agent": agent.id, "run": last(&agent.id), "auto": option("auto") })
-        }
+        "ready" => json!({ "type": "init", "agent": agent.id, "run": last(&agent.id), "auto": option("auto") }),
         "run" => match check_agent(agent, true) {
             Ok(_) => json!({ "type": "done" }),
-            Err(e) => json!({ "type": "error", "agent": agent.id, "message": e }),
+            Err(e) => json!({ "type": "error", "agent": agent.id, "message": e, "request": kind }),
         },
         "fix" => {
-            let run = last(&agent.id).ok_or_else(|| t!("Aucun résultat.", "No result."))?;
-            host::insert_prompt(&agent.id, &fix_prompt(&run));
-            json!({ "type": "inserted" })
+            let run = last(&agent.id).ok_or_else(|| t!("No result to fix.", "Aucun résultat à corriger."))?;
+            if message["sig"].as_str().is_some_and(|sig| sig != run.sig) {
+                return Ok(json!({ "type": "stale" }));
+            }
+            let outcomes = match message["only"].as_array() {
+                Some(only) => checks::pick(&run.outcomes, &only.iter().filter_map(|k| k.as_str().map(String::from)).collect::<Vec<_>>()),
+                None => run.outcomes,
+            };
+            let n = checks::count(&outcomes);
+            if n == 0 {
+                return Err(t!("Nothing to fix.", "Rien à corriger."));
+            }
+            host::insert_prompt(&agent.id, &fix_prompt(&outcomes));
+            json!({ "type": "inserted", "count": n })
+        }
+        "open" => {
+            let file = message["file"].as_str().unwrap_or_default();
+            host::open_in_editor(&agent.id, file, message["line"].as_u64().and_then(|l| u32::try_from(l).ok()))?;
+            json!({ "type": "opened" })
         }
         _ => return Err(format!("Unknown request {kind}.")),
     })
@@ -254,8 +271,11 @@ impl Extension for Checks {
                 let data: Value = serde_json::from_str(&data).unwrap_or_default();
                 let message = &data["message"];
                 let Some(agent) = agent else { return };
+                if let Some(lang) = message["lang"].as_str() {
+                    host::state_set("lang", Some(if lang.starts_with("fr") { "fr" } else { "en" }));
+                }
                 let kind = message["type"].as_str().unwrap_or_default();
-                let mut reply = answer(kind, &agent, message).unwrap_or_else(|e| json!({ "type": "error", "agent": agent.id, "message": e }));
+                let mut reply = answer(kind, &agent, message).unwrap_or_else(|e| json!({ "type": "error", "agent": agent.id, "message": e, "request": kind }));
                 reply["to"] = message["to"].clone();
                 post(reply);
             }
