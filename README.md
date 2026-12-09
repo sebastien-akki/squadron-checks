@@ -41,4 +41,4 @@ cargo test
 cargo build --release --target wasm32-wasip2
 ```
 
-Then in Squadron: Settings › Extensions › Add an extension › A folder on this computer. It needs Squadron 0.70.0 or later.
+Then in Squadron: Settings › Extensions › Add an extension › A folder on this computer. It needs Squadron 0.86.0 or later.

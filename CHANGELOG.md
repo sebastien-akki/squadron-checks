@@ -1,3 +1,8 @@
+## 0.2.1 · 2026-12-09
+
+- The panel and the chip on the agent's row follow the language chosen in Squadron's preferences, even before the panel is first opened.
+- Needs Squadron 0.86.0 or later.
+
 ## 0.2.0 · 2026-12-07
 
 - The panel opens on the verdict, with Run again and Ask the agent to fix, then two tabs: Problems and Checks.

@@ -16,7 +16,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "checks"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -182,8 +182,8 @@ dependencies = [
 
 [[package]]
 name = "squadron_extension_api"
-version = "1.20.0"
-source = "git+https://github.com/akki-team/squadron-extensions?rev=4f659eac44ba7d3324d62940c803429f749f1f80#4f659eac44ba7d3324d62940c803429f749f1f80"
+version = "1.31.0"
+source = "git+https://github.com/akki-team/squadron?rev=e352b99ebc85e29af7a6dc4ca941cf68131bfc16#e352b99ebc85e29af7a6dc4ca941cf68131bfc16"
 dependencies = [
  "serde",
  "serde_json",
