@@ -1,3 +1,8 @@
+## 0.2.1 · 2026-12-09
+
+- Le panneau et la pastille sur la ligne de l’agent suivent la langue choisie dans les préférences de Squadron, même avant la première ouverture du panneau.
+- Nécessite Squadron 0.86.0 ou plus récent.
+
 ## 0.2.0 · 2026-12-07
 
 - Le panneau s’ouvre sur le verdict, avec Relancer et Demander à l’agent de corriger, puis deux onglets : Problèmes et Contrôles.

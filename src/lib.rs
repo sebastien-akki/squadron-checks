@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 struct Checks;
 
 fn fr() -> bool {
-    host::state_get("lang").as_deref() == Some("fr")
+    host::lang() == "fr"
 }
 
 macro_rules! t {
@@ -271,9 +271,6 @@ impl Extension for Checks {
                 let data: Value = serde_json::from_str(&data).unwrap_or_default();
                 let message = &data["message"];
                 let Some(agent) = agent else { return };
-                if let Some(lang) = message["lang"].as_str() {
-                    host::state_set("lang", Some(if lang.starts_with("fr") { "fr" } else { "en" }));
-                }
                 let kind = message["type"].as_str().unwrap_or_default();
                 let mut reply = answer(kind, &agent, message).unwrap_or_else(|e| json!({ "type": "error", "agent": agent.id, "message": e, "request": kind }));
                 reply["to"] = message["to"].clone();
