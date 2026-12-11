@@ -1,3 +1,7 @@
+## 0.2.2 · 2026-12-11
+
+- Construite avec la bibliothèque d’extensions de Squadron 0.86 : rien ne change à l’usage.
+
 ## 0.2.1 · 2026-12-09
 
 - Le panneau et la pastille sur la ligne de l’agent suivent la langue choisie dans les préférences de Squadron, même avant la première ouverture du panneau.
