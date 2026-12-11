@@ -1,6 +1,6 @@
 {
   "id": "checks",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "api": 1,
   "squadron": ">=0.86.0",
   "name": {

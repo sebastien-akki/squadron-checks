@@ -1,3 +1,7 @@
+## 0.2.2 · 2026-12-11
+
+- Built with the extension library of Squadron 0.86: nothing changes in use.
+
 ## 0.2.1 · 2026-12-09
 
 - The panel and the chip on the agent's row follow the language chosen in Squadron's preferences, even before the panel is first opened.
